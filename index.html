@@ -67,13 +67,14 @@
   <div class="cajas">
     <div class="caja" id="cTiempo"><b id="nTiempo">0:00</b><span>tiempo conectado, sin cortes</span></div>
     <div class="caja" id="cRitmo"><b id="nRitmo">—</b><span>paquetes por segundo</span></div>
-    <div class="caja" id="cPerdidos"><b id="nPerdidos">—</b><span>paquetes perdidos</span></div>
+    <div class="caja" id="cPerdidos"><b id="nPerdidos">—</b><span>paquetes perdidos del todo</span></div>
     <div class="caja" id="cSenal"><b id="nSenal">—</b><span>de la señal llegó (muestras)</span></div>
   </div>
 
   <h2>Paquetes por segundo</h2>
   <canvas id="grafico" width="1200" height="240"></canvas>
-  <p class="nota">Cada punto es un segundo. En rojo, los segundos en que se perdió algún paquete.</p>
+  <p class="nota">Cada punto es un segundo. En amarillo, los segundos en que faltó algún paquete y hubo que pedirlo de nuevo. En rojo, los segundos en que alguno se perdió del todo.</p>
+  <p class="nota"><label><input type="checkbox" id="chkPedir" checked> Pedirle de nuevo a la placa lo que falta (lo mismo que hace el receptor de la computadora)</label></p>
 
   <h2>Detalle</h2>
   <table>
@@ -83,13 +84,14 @@
     <tr><td>Silencio más largo entre dos paquetes</td><td id="dSilencio">—</td></tr>
     <tr><td>Paquetes de a varios (ritmo del enlace, estimado)</td><td id="dRitmo">—</td></tr>
     <tr><td>Cortes de conexión</td><td id="dCortes">—</td></tr>
+    <tr><td>Paquetes que faltaron y se pidieron de nuevo</td><td id="dPedidos">—</td></tr>
     <tr><td>Lo que dice la placa: cola · descartados</td><td id="dPlaca">—</td></tr>
     <tr><td>Placa</td><td id="dInfo">—</td></tr>
   </table>
 
   <h2>Resultado para copiar</h2>
   <pre id="informe">Todavía no hay datos.</pre>
-  <p class="nota">Esta página solo escucha a la placa: no le manda nada, no guarda nada y no usa internet después de abrirse.
+  <p class="nota">Lo único que esta página le manda a la placa es el pedido de reenvío de los paquetes que faltaron. No guarda nada y no usa internet después de abrirse.
   En el iPad se abre con Bluefy (Safari no tiene Bluetooth). El receptor USB tiene que estar desenchufado: la placa acepta una sola conexión.</p>
 </main>
 
@@ -99,19 +101,25 @@
   // Servicio Bluetooth de la placa
   var SVC = "d0c0a015-6be4-4dcb-a680-ed875ab10000";
   var DATOS = "d0c0a015-6be4-4dcb-a680-ed875ab10001";
+  var ORDENES = "d0c0a015-6be4-4dcb-a680-ed875ab10002";
   var INFO = "d0c0a015-6be4-4dcb-a680-ed875ab10003";
   var META_S = 600;                 // 10 minutos
   var FS = 2000;                    // muestras por segundo de la placa
+  // La placa guarda 2 s de copia de lo que mandó. Lo que falta se le pide de nuevo a los 20 ms y después cada 120 ms,
+  // hasta 2,2 s; pasado eso se da por perdido. Es lo mismo que hace el receptor de la computadora.
+  var PEDIR_A = 20, REPETIR_A = 120, RENDIRSE_A = 2200, POR_PEDIDO = 40, HUECO_MAX = 1500;
   var CHICO = 182;                  // lo más que entra en una notificación si el enlace queda en 185 (típico de iOS)
 
   var $ = function (id) { return document.getElementById(id); };
-  var dispositivo = null, caract = null, conectado = false, quiereConexion = false;
+  var dispositivo = null, caract = null, ordenes = null, escribiendo = false, conectado = false, quiereConexion = false;
   var E;                            // estado de la medición
 
   function nuevo() {
+    var info = E ? E.info : "";
     E = { t0: null, tUltimo: null, paquetes: 0, bytes: 0, retx: 0, perdidos: 0, seq: null, tamMax: 0, tamanos: [],
+          faltan: new Map(), faltaron: 0, recuperados: 0, repetidos: 0, pedidos: 0, fallosPedido: 0, colaAlta: false,
           grandes: 0, silencioMax: 0, cortes: 0, tConexion: null, mejorTramo: 0, primerIdx: null, finIdx: null,
-          muestras: 0, placa: null, info: "", porSeg: [], seg: { n: 0, b: 0, perd: 0 }, rafagas: [], tRafaga: null,
+          muestras: 0, placa: null, info: info, porSeg: [], seg: { n: 0, b: 0, perd: 0, falt: 0 }, rafagas: [], tRafaga: null,
           errores: 0, fin: null };
   }
   nuevo();
@@ -136,13 +144,19 @@
     if (n > E.tamMax) E.tamMax = n;
     if (n > CHICO) E.grandes++;
     E.tamanos.push(n); if (E.tamanos.length > 2000) E.tamanos.shift();
-    if (banderas & 1) { E.retx++; }                      // retransmisión: no cuenta para la secuencia
+    if (banderas & 1) E.retx++;
+    E.colaAlta = !!(banderas & 2);
+    var cuenta = true;                                   // ¿las muestras de este paquete son nuevas?
+    if (E.seq === null) E.seq = seq;
     else {
-      if (E.seq !== null) {
-        var salto = (seq - ((E.seq + 1) & 65535)) & 65535;
-        if (salto > 0 && salto < 32768) { E.perdidos += salto; E.seg.perd += salto; }
-        if (salto < 32768) E.seq = seq;
-      } else E.seq = seq;
+      var u = E.seq + ((((seq - (E.seq & 65535)) + 32768) & 65535) - 32768);    // secuencia sin la vuelta de los 16 bits
+      if (u > E.seq) {
+        var desde = E.seq + 1;
+        if (u - desde > HUECO_MAX) { E.perdidos += u - desde - HUECO_MAX; E.seg.perd += u - desde - HUECO_MAX; desde = u - HUECO_MAX; }
+        for (var m = desde; m < u; m++) { E.faltan.set(m, { t: t, ult: -1e9 }); E.faltaron++; E.seg.falt++; }
+        E.seq = u;
+      } else if (E.faltan.has(u)) { E.faltan.delete(u); E.recuperados++; }
+      else { E.repetidos++; cuenta = false; }
     }
     var p = 8;
     for (var i = 0; i < nReg && p + 4 <= n; i++) {
@@ -151,7 +165,7 @@
       if (c + largo > n) { E.errores++; break; }
       if (tipo === 1 && largo >= 1) {                    // EMG: se cuenta una vez por bloque (entero o primera mitad)
         var parte = sub >> 2, N = dv.getUint8(c) & 31, idx = (base + rel) >>> 0;
-        if (parte !== 2) {
+        if (parte !== 2 && cuenta) {
           E.muestras += N;
           if (E.primerIdx === null) E.primerIdx = idx;
           if (E.finIdx === null || ((idx + N - E.finIdx) | 0) > 0) E.finIdx = (idx + N) >>> 0;
@@ -163,6 +177,25 @@
       }
       p = c + largo;
     }
+  }
+
+  // ---- pedir de nuevo lo que falta -----------------------------------------------------------
+  function darPorPerdidos() { E.perdidos += E.faltan.size; E.seg.perd += E.faltan.size; E.faltan.clear(); }
+
+  function pedirLoQueFalta() {
+    if (!E.faltan.size) return;
+    var t = ahora(), lista = [], puede = conectado && ordenes && $("chkPedir").checked && !escribiendo && !E.colaAlta;
+    E.faltan.forEach(function (f, u) {
+      if (t - f.t > RENDIRSE_A) { E.faltan.delete(u); E.perdidos++; E.seg.perd++; }
+      else if (puede && lista.length < POR_PEDIDO && t - f.t >= PEDIR_A && t - f.ult >= REPETIR_A) { f.ult = t; lista.push(u); }
+    });
+    if (!lista.length) return;
+    var b = new Uint8Array(2 + 2 * lista.length);
+    b[0] = 1; b[1] = lista.length;                       // orden 0x01: pedir de nuevo, cantidad, secuencias
+    for (var i = 0; i < lista.length; i++) { b[2 + 2 * i] = lista[i] & 255; b[3 + 2 * i] = (lista[i] >> 8) & 255; }
+    escribiendo = true; E.pedidos += lista.length;
+    var w = ordenes.writeValueWithoutResponse ? ordenes.writeValueWithoutResponse(b) : ordenes.writeValue(b);
+    Promise.resolve(w).catch(function () { E.fallosPedido++; }).then(function () { escribiendo = false; });
   }
 
   // ---- Bluetooth -----------------------------------------------------------------------------
@@ -191,7 +224,9 @@
     return dispositivo.gatt.connect().then(function (s) { return s.getPrimaryService(SVC); }).then(function (svc) {
       return svc.getCharacteristic(INFO).then(function (c) { return c.readValue(); }).then(function (v) {
         try { E.info = new TextDecoder().decode(v); } catch (_) { E.info = ""; }
-      }).catch(function () { /* la info es un adorno: sin ella la prueba sigue */ }).then(function () { return svc.getCharacteristic(DATOS); });
+      }).catch(function () { /* la info es un adorno: sin ella la prueba sigue */ }).then(function () {
+        return svc.getCharacteristic(ORDENES).then(function (c) { ordenes = c; }).catch(function () { ordenes = null; });
+      }).then(function () { return svc.getCharacteristic(DATOS); });
     }).then(function (c) {
       caract = c;
       c.addEventListener("characteristicvaluechanged", llego);
@@ -212,7 +247,7 @@
 
   function seCorto() {
     if (conectado) { E.cortes++; cerrarTramo(); }
-    conectado = false; E.tConexion = null;
+    conectado = false; E.tConexion = null; ordenes = null; escribiendo = false; darPorPerdidos();
     if (caract) { caract.removeEventListener("characteristicvaluechanged", llego); caract = null; }
     $("btnCortar").disabled = true; $("btnConectar").disabled = false; $("btnTodos").disabled = false;
     if (quiereConexion && dispositivo) {                 // se cortó solo: se intenta volver, y queda anotado como corte
@@ -228,7 +263,7 @@
   function cortar() {
     quiereConexion = false;
     if (conectado) cerrarTramo();
-    var estaba = conectado; conectado = false;
+    var estaba = conectado; conectado = false; ordenes = null; escribiendo = false; darPorPerdidos();
     if (dispositivo && dispositivo.gatt.connected) dispositivo.gatt.disconnect();
     if (estaba) { E.tConexion = null; }
     $("btnCortar").disabled = true; $("btnConectar").disabled = false; $("btnTodos").disabled = false;
@@ -259,10 +294,10 @@
 
   function cadaSegundo() {
     if (E.t0 !== null && !E.fin) {
-      E.porSeg.push({ n: E.seg.n, perd: E.seg.perd });
+      E.porSeg.push({ n: E.seg.n, perd: E.seg.perd, falt: E.seg.falt });
       if (E.porSeg.length > META_S + 60) E.porSeg.shift();
     }
-    var ult = E.seg; E.seg = { n: 0, b: 0, perd: 0 };
+    var ult = E.seg; E.seg = { n: 0, b: 0, perd: 0, falt: 0 };
     var tramo = conectado && E.tConexion !== null ? (ahora() - E.tConexion) / 1000 : 0;
     var mejor = Math.max(tramo, E.mejorTramo), pct = senalPct();
     var mudo = conectado && E.tUltimo !== null && ahora() - E.tUltimo > 2000;
@@ -284,6 +319,10 @@
     $("dSilencio").textContent = E.paquetes > 1 ? num(E.silencioMax) + " ms" : "—";
     $("dRitmo").textContent = E.rafagas.length > 20 ? "llegan cada " + num(mediana(E.rafagas)) + " ms" : "—";
     $("dCortes").textContent = E.t0 === null ? "—" : String(E.cortes);
+    $("dPedidos").textContent = E.t0 === null ? "—" : !ordenes && conectado ? "esta placa no acepta pedidos"
+      : !$("chkPedir").checked ? "apagado · faltaron " + num(E.faltaron)
+      : num(E.faltaron) + " faltaron · " + num(E.recuperados) + " llegaron al pedirlos · " + num(E.perdidos) + " se perdieron"
+        + (E.fallosPedido ? " · " + num(E.fallosPedido) + " pedidos no salieron" : "");
     $("dPlaca").textContent = E.placa ? E.placa.cola + " % · " + ((E.placa.descartados - E.placa0) & 65535) + " desde que empezó la prueba" : "—";
     $("dInfo").textContent = E.info || "—";
 
@@ -293,7 +332,8 @@
     else if (mejor >= META_S) {
       var limpio = E.cortes === 0 && pct !== null && pct >= 99.9;
       E.fin = limpio ? "PASA" : "NO PASA";
-      if (limpio) veredicto("bien", "Pasa", "10 minutos seguidos, sin cortes, con " + num(pct, 2) + " % de la señal y " + num(E.perdidos) + " paquetes perdidos.");
+      if (limpio) veredicto("bien", "Pasa", "10 minutos seguidos, sin cortes, con " + num(pct, 2) + " % de la señal y " + num(E.perdidos) + " paquetes perdidos"
+        + (E.recuperados ? " (" + num(E.recuperados) + " faltaron y llegaron al pedirlos de nuevo)." : "."));
       else veredicto("mal", "No pasa", motivo(pct));
     } else if (!conectado) veredicto("ojo", "Sin conexión", E.cortes ? "Se cortó " + E.cortes + (E.cortes === 1 ? " vez" : " veces") + ". Intentando volver." : "Tocá «Conectar con la placa».");
     else if (mudo) veredicto("mal", "Conectado, pero no llega nada", "Hace " + num((ahora() - E.tUltimo) / 1000) + " s que no llega un paquete.");
@@ -321,7 +361,7 @@
     var total = Math.max(META_S, d.length), paso = W / total;
     for (i = 0; i < d.length; i++) {
       var h = Math.max(1, (H - 16) * d[i].n / max);
-      x.fillStyle = d[i].perd || !d[i].n ? "#ef6f7c" : "#7f6bf0";
+      x.fillStyle = d[i].perd || !d[i].n ? "#ef6f7c" : d[i].falt ? "#e8b34a" : "#7f6bf0";
       x.fillRect(i * paso, H - h, Math.max(1, paso - 0.5), h);
     }
     x.fillStyle = "#9d9ab3"; x.font = "22px -apple-system, sans-serif"; x.fillText(max + " por segundo", 10, 24);
@@ -335,12 +375,14 @@
       "Resultado: " + (E.fin || "en curso"),
       "Tramo más largo sin cortes: " + reloj(mejor) + " (prueba total " + reloj(total) + ")",
       "Cortes: " + E.cortes,
-      "Paquetes: " + E.paquetes + " recibidos, " + E.perdidos + " perdidos, " + E.retx + " repetidos, " + E.errores + " ilegibles",
+      "Paquetes: " + E.paquetes + " recibidos, " + E.perdidos + " perdidos, " + E.errores + " ilegibles",
+      "Pedir de nuevo: " + ($("chkPedir").checked ? "sí" : "no") + " · faltaron " + E.faltaron + ", llegaron al pedirlos " + E.recuperados + ", esperando " + E.faltan.size
+        + ", pedidos " + E.pedidos + " (no salieron " + E.fallosPedido + "), reenvíos recibidos " + E.retx + ", repetidos " + E.repetidos,
       "Promedio: " + num(E.paquetes / Math.max(1, total), 1) + " paquetes/s, " + num(E.bytes / Math.max(1, total)) + " bytes/s",
       "Señal: " + (pct === null ? "—" : num(pct, 2) + " %") + " (" + E.muestras + " muestras)",
       "Tamaño: mediano " + mediana(E.tamanos) + " B, mayor " + E.tamMax + " B, de más de 182 B: " + E.grandes,
       "Silencio más largo: " + num(E.silencioMax) + " ms · llegan cada " + (E.rafagas.length > 20 ? num(mediana(E.rafagas)) + " ms" : "—"),
-      "Placa: " + (E.placa ? "cola " + E.placa.cola + " %, descartados " + ((E.placa.descartados - E.placa0) & 65535) + ", repetidos " + E.placa.retx : "sin datos") + " · " + (E.info || "sin info"),
+      "Placa: " + (E.placa ? "cola " + E.placa.cola + " %, descartados " + ((E.placa.descartados - E.placa0) & 65535) + ", reenvíos " + E.placa.retx : "sin datos") + " · " + (E.info || "sin info"),
       "Navegador: " + navigator.userAgent
     ].join("\n");
   }
@@ -354,6 +396,7 @@
     $("informe").textContent = "Todavía no hay datos.";
   });
   setInterval(cadaSegundo, 1000);
+  setInterval(pedirLoQueFalta, 20);
   if (!navigator.bluetooth) veredicto("ojo", "Este navegador no tiene Bluetooth", "En el iPad abrí esta página con Bluefy. En una computadora, con Chrome o Edge.");
 })();
 </script>
