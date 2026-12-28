@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Prueba de conexión</title>
+<style>
+  :root { --fondo: #14131c; --caja: #1d1b29; --borde: #2f2c40; --texto: #ecebf3; --suave: #9d9ab3;
+          --bien: #6fd3a5; --ojo: #f2b544; --mal: #ef6f7c; --marca: #7f6bf0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--fondo); color: var(--texto);
+               font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 20px max(20px, env(safe-area-inset-right)) 40px max(20px, env(safe-area-inset-left)); }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 18px; color: var(--suave); }
+  .fila { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+  button { font: inherit; font-weight: 600; color: var(--texto); background: var(--caja); border: 1px solid var(--borde);
+           border-radius: 12px; padding: 12px 18px; min-height: 48px; }
+  button.principal { background: var(--marca); border-color: var(--marca); color: #fff; }
+  button:disabled { opacity: .45; }
+  #estado { font-weight: 600; }
+  .veredicto { border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; border: 1px solid var(--borde); background: var(--caja); }
+  .veredicto b { display: block; font-size: 22px; }
+  .veredicto span { color: var(--suave); }
+  .veredicto.bien { border-color: var(--bien); } .veredicto.bien b { color: var(--bien); }
+  .veredicto.mal { border-color: var(--mal); } .veredicto.mal b { color: var(--mal); }
+  .veredicto.ojo { border-color: var(--ojo); } .veredicto.ojo b { color: var(--ojo); }
+  .barra { height: 8px; background: var(--borde); border-radius: 4px; margin-top: 12px; overflow: hidden; }
+  .barra i { display: block; height: 100%; width: 0; background: var(--marca); }
+  .cajas { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .caja { background: var(--caja); border: 1px solid var(--borde); border-radius: 14px; padding: 14px 16px; }
+  .caja b { display: block; font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .caja span { color: var(--suave); font-size: 14px; }
+  .caja.mal b { color: var(--mal); } .caja.bien b { color: var(--bien); } .caja.ojo b { color: var(--ojo); }
+  h2 { font-size: 15px; letter-spacing: .06em; text-transform: uppercase; color: var(--suave); margin: 22px 0 8px; }
+  canvas { width: 100%; height: 120px; display: block; background: var(--caja); border: 1px solid var(--borde); border-radius: 14px; }
+  table { width: 100%; border-collapse: collapse; background: var(--caja); border: 1px solid var(--borde); border-radius: 14px; overflow: hidden; }
+  td { padding: 9px 14px; border-top: 1px solid var(--borde); font-variant-numeric: tabular-nums; }
+  tr:first-child td { border-top: 0; }
+  td:first-child { color: var(--suave); width: 52%; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--caja); border: 1px solid var(--borde); border-radius: 14px;
+        padding: 14px 16px; font: 14px/1.5 ui-monospace, Menlo, monospace; margin: 0; -webkit-user-select: text; user-select: text; }
+  .nota { color: var(--suave); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Prueba de conexión</h1>
+  <p class="sub">Etapa 1: ¿la señal de la placa llega bien a este equipo por Bluetooth durante 10 minutos?</p>
+
+  <div class="fila">
+    <button class="principal" id="btnConectar" type="button">Conectar con la placa</button>
+    <button id="btnTodos" type="button" title="Si la placa no aparece en la lista">Buscar sin filtro</button>
+    <button id="btnCortar" type="button" disabled>Desconectar</button>
+    <button id="btnCero" type="button" disabled>Empezar de cero</button>
+    <span id="estado">Sin conectar</span>
+  </div>
+
+  <div class="veredicto" id="veredicto">
+    <b id="vTitulo">Todavía no empezó</b>
+    <span id="vTexto">Tocá «Conectar con la placa» y elegí «EMG-Band». Dejá la pantalla prendida y esta página a la vista.</span>
+    <div class="barra"><i id="vBarra"></i></div>
+  </div>
+
+  <div class="cajas">
+    <div class="caja" id="cTiempo"><b id="nTiempo">0:00</b><span>tiempo conectado, sin cortes</span></div>
+    <div class="caja" id="cRitmo"><b id="nRitmo">—</b><span>paquetes por segundo</span></div>
+    <div class="caja" id="cPerdidos"><b id="nPerdidos">—</b><span>paquetes perdidos</span></div>
+    <div class="caja" id="cSenal"><b id="nSenal">—</b><span>de la señal llegó (muestras)</span></div>
+  </div>
+
+  <h2>Paquetes por segundo</h2>
+  <canvas id="grafico" width="1200" height="240"></canvas>
+  <p class="nota">Cada punto es un segundo. En rojo, los segundos en que se perdió algún paquete.</p>
+
+  <h2>Detalle</h2>
+  <table>
+    <tr><td>Bytes por segundo</td><td id="dBytes">—</td></tr>
+    <tr><td>Tamaño de los paquetes (mediano · mayor)</td><td id="dTam">—</td></tr>
+    <tr><td>¿Llegan paquetes de más de 182 bytes?</td><td id="dGrandes">—</td></tr>
+    <tr><td>Silencio más largo entre dos paquetes</td><td id="dSilencio">—</td></tr>
+    <tr><td>Paquetes de a varios (ritmo del enlace, estimado)</td><td id="dRitmo">—</td></tr>
+    <tr><td>Cortes de conexión</td><td id="dCortes">—</td></tr>
+    <tr><td>Lo que dice la placa: cola · descartados</td><td id="dPlaca">—</td></tr>
+    <tr><td>Placa</td><td id="dInfo">—</td></tr>
+  </table>
+
+  <h2>Resultado para copiar</h2>
+  <pre id="informe">Todavía no hay datos.</pre>
+  <p class="nota">Esta página solo escucha a la placa: no le manda nada, no guarda nada y no usa internet después de abrirse.
+  En el iPad se abre con Bluefy (Safari no tiene Bluetooth). El receptor USB tiene que estar desenchufado: la placa acepta una sola conexión.</p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  // Servicio Bluetooth de la placa
+  var SVC = "d0c0a015-6be4-4dcb-a680-ed875ab10000";
+  var DATOS = "d0c0a015-6be4-4dcb-a680-ed875ab10001";
+  var INFO = "d0c0a015-6be4-4dcb-a680-ed875ab10003";
+  var META_S = 600;                 // 10 minutos
+  var FS = 2000;                    // muestras por segundo de la placa
+  var CHICO = 182;                  // lo más que entra en una notificación si el enlace queda en 185 (típico de iOS)
+
+  var $ = function (id) { return document.getElementById(id); };
+  var dispositivo = null, caract = null, conectado = false, quiereConexion = false;
+  var E;                            // estado de la medición
+
+  function nuevo() {
+    E = { t0: null, tUltimo: null, paquetes: 0, bytes: 0, retx: 0, perdidos: 0, seq: null, tamMax: 0, tamanos: [],
+          grandes: 0, silencioMax: 0, cortes: 0, tConexion: null, mejorTramo: 0, primerIdx: null, finIdx: null,
+          muestras: 0, placa: null, info: "", porSeg: [], seg: { n: 0, b: 0, perd: 0 }, rafagas: [], tRafaga: null,
+          errores: 0, fin: null };
+  }
+  nuevo();
+
+  function ahora() { return performance.now(); }
+  function reloj(s) { s = Math.floor(s); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60); }
+  function num(v, d) { return v.toLocaleString("es-AR", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }); }
+
+  // ---- un paquete de la placa: encabezado de 8 B y registros --------------------------------
+  function paquete(dv) {
+    var t = ahora(), n = dv.byteLength;
+    if (n < 8 || (dv.getUint8(0) >> 4) !== 1) { E.errores++; return; }
+    var banderas = dv.getUint8(0) & 15, nReg = dv.getUint8(1), seq = dv.getUint16(2, true), base = dv.getUint32(4, true);
+    if (E.t0 === null) E.t0 = t;
+    if (E.tUltimo !== null) {
+      var hueco = t - E.tUltimo;
+      if (hueco > E.silencioMax) E.silencioMax = hueco;
+      if (hueco > 4) { E.rafagas.push(hueco); if (E.rafagas.length > 400) E.rafagas.shift(); }
+    }
+    E.tUltimo = t;
+    E.paquetes++; E.bytes += n; E.seg.n++; E.seg.b += n;
+    if (n > E.tamMax) E.tamMax = n;
+    if (n > CHICO) E.grandes++;
+    E.tamanos.push(n); if (E.tamanos.length > 2000) E.tamanos.shift();
+    if (banderas & 1) { E.retx++; }                      // retransmisión: no cuenta para la secuencia
+    else {
+      if (E.seq !== null) {
+        var salto = (seq - ((E.seq + 1) & 65535)) & 65535;
+        if (salto > 0 && salto < 32768) { E.perdidos += salto; E.seg.perd += salto; }
+        if (salto < 32768) E.seq = seq;
+      } else E.seq = seq;
+    }
+    var p = 8;
+    for (var i = 0; i < nReg && p + 4 <= n; i++) {
+      var tipo = dv.getUint8(p) >> 4, sub = dv.getUint8(p) & 15, largo = dv.getUint8(p + 1), rel = dv.getInt16(p + 2, true);
+      var c = p + 4;
+      if (c + largo > n) { E.errores++; break; }
+      if (tipo === 1 && largo >= 1) {                    // EMG: se cuenta una vez por bloque (entero o primera mitad)
+        var parte = sub >> 2, N = dv.getUint8(c) & 31, idx = (base + rel) >>> 0;
+        if (parte !== 2) {
+          E.muestras += N;
+          if (E.primerIdx === null) E.primerIdx = idx;
+          if (E.finIdx === null || ((idx + N - E.finIdx) | 0) > 0) E.finIdx = (idx + N) >>> 0;
+        }
+      } else if (tipo === 4 && largo >= 13) {            // ESTADO: <HBbBBHHI
+        E.placa = { cola: dv.getUint8(c + 4), descartados: dv.getUint16(c + 6, true), retx: dv.getUint16(c + 8, true),
+                    uptime: dv.getUint32(c + 10, true) };
+        if (E.placa0 === undefined) E.placa0 = E.placa.descartados;
+      }
+      p = c + largo;
+    }
+  }
+
+  // ---- Bluetooth -----------------------------------------------------------------------------
+  function estado(txt) { $("estado").textContent = txt; }
+
+  function pedir(todos) {
+    if (!navigator.bluetooth) {
+      estado("Este navegador no tiene Bluetooth");
+      veredicto("mal", "Este navegador no sirve para la prueba", "En el iPad abrí esta página con Bluefy. En una computadora, con Chrome o Edge.");
+      return;
+    }
+    var op = todos ? { acceptAllDevices: true, optionalServices: [SVC] }
+                   : { filters: [{ name: "EMG-Band" }, { services: [SVC] }], optionalServices: [SVC] };
+    estado("Buscando la placa…");
+    navigator.bluetooth.requestDevice(op).then(function (d) {
+      if (dispositivo && dispositivo !== d) dispositivo.removeEventListener("gattserverdisconnected", seCorto);
+      dispositivo = d;
+      d.addEventListener("gattserverdisconnected", seCorto);
+      quiereConexion = true;
+      return conectar();
+    }).catch(function (e) { estado(e && e.name === "NotFoundError" ? "No elegiste ninguna placa" : "No se pudo: " + (e && e.message ? e.message : e)); });
+  }
+
+  function conectar() {
+    estado("Conectando…");
+    return dispositivo.gatt.connect().then(function (s) { return s.getPrimaryService(SVC); }).then(function (svc) {
+      return svc.getCharacteristic(INFO).then(function (c) { return c.readValue(); }).then(function (v) {
+        try { E.info = new TextDecoder().decode(v); } catch (_) { E.info = ""; }
+      }).catch(function () { /* la info es un adorno: sin ella la prueba sigue */ }).then(function () { return svc.getCharacteristic(DATOS); });
+    }).then(function (c) {
+      caract = c;
+      c.addEventListener("characteristicvaluechanged", llego);
+      return c.startNotifications();
+    }).then(function () {
+      conectado = true; E.tConexion = ahora(); E.seq = null; E.tUltimo = null;
+      estado("Conectado a " + (dispositivo.name || "la placa"));
+      $("btnCortar").disabled = false; $("btnCero").disabled = false; $("btnConectar").disabled = true; $("btnTodos").disabled = true;
+      pantallaPrendida();
+    }).catch(function (e) {
+      conectado = false;
+      estado("No se pudo conectar: " + (e && e.message ? e.message : e));
+      $("btnConectar").disabled = false; $("btnTodos").disabled = false;
+    });
+  }
+
+  function llego(ev) { try { paquete(ev.target.value); } catch (_) { E.errores++; } }
+
+  function seCorto() {
+    if (conectado) { E.cortes++; cerrarTramo(); }
+    conectado = false; E.tConexion = null;
+    if (caract) { caract.removeEventListener("characteristicvaluechanged", llego); caract = null; }
+    $("btnCortar").disabled = true; $("btnConectar").disabled = false; $("btnTodos").disabled = false;
+    if (quiereConexion && dispositivo) {                 // se cortó solo: se intenta volver, y queda anotado como corte
+      estado("Se cortó. Reconectando…");
+      setTimeout(function () { if (quiereConexion && !conectado) conectar(); }, 1500);
+    } else estado("Desconectado");
+  }
+
+  function cerrarTramo() {
+    if (E.tConexion !== null) { var s = (ahora() - E.tConexion) / 1000; if (s > E.mejorTramo) E.mejorTramo = s; }
+  }
+
+  function cortar() {
+    quiereConexion = false;
+    if (conectado) cerrarTramo();
+    var estaba = conectado; conectado = false;
+    if (dispositivo && dispositivo.gatt.connected) dispositivo.gatt.disconnect();
+    if (estaba) { E.tConexion = null; }
+    $("btnCortar").disabled = true; $("btnConectar").disabled = false; $("btnTodos").disabled = false;
+    estado("Desconectado");
+  }
+
+  var candado = null;
+  function pantallaPrendida() {
+    if (navigator.wakeLock && navigator.wakeLock.request) {
+      navigator.wakeLock.request("screen").then(function (c) { candado = c; }).catch(function () {});
+    }
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && conectado && !candado) pantallaPrendida(); });
+
+  // ---- pantalla ------------------------------------------------------------------------------
+  function veredicto(clase, titulo, texto) {
+    $("veredicto").className = "veredicto" + (clase ? " " + clase : "");
+    $("vTitulo").textContent = titulo; $("vTexto").textContent = texto;
+  }
+  function caja(id, clase) { $(id).className = "caja" + (clase ? " " + clase : ""); }
+  function mediana(a) { if (!a.length) return 0; var b = a.slice().sort(function (x, y) { return x - y; }); return b[b.length >> 1]; }
+
+  function senalPct() {
+    if (E.primerIdx === null) return null;
+    var esperadas = (E.finIdx - E.primerIdx) >>> 0;
+    return esperadas > 0 ? Math.min(100, 100 * E.muestras / esperadas) : null;
+  }
+
+  function cadaSegundo() {
+    if (E.t0 !== null && !E.fin) {
+      E.porSeg.push({ n: E.seg.n, perd: E.seg.perd });
+      if (E.porSeg.length > META_S + 60) E.porSeg.shift();
+    }
+    var ult = E.seg; E.seg = { n: 0, b: 0, perd: 0 };
+    var tramo = conectado && E.tConexion !== null ? (ahora() - E.tConexion) / 1000 : 0;
+    var mejor = Math.max(tramo, E.mejorTramo), pct = senalPct();
+    var mudo = conectado && E.tUltimo !== null && ahora() - E.tUltimo > 2000;
+
+    $("nTiempo").textContent = reloj(tramo);
+    $("nRitmo").textContent = E.t0 === null ? "—" : num(ult.n);
+    $("nPerdidos").textContent = E.t0 === null ? "—" : num(E.perdidos);
+    $("nSenal").textContent = pct === null ? "—" : num(pct, pct >= 100 ? 0 : pct >= 99 ? 2 : 1) + " %";
+    caja("cPerdidos", E.t0 === null ? "" : E.perdidos ? "mal" : "bien");
+    caja("cSenal", pct === null ? "" : pct >= 99.9 ? "bien" : pct >= 99 ? "ojo" : "mal");
+    caja("cRitmo", mudo ? "mal" : "");
+    $("vBarra").style.width = Math.min(100, 100 * mejor / META_S) + "%";
+
+    $("dBytes").textContent = E.t0 === null ? "—" : num(ult.b);
+    $("dTam").textContent = E.paquetes ? mediana(E.tamanos) + " B · " + E.tamMax + " B" : "—";
+    $("dGrandes").textContent = !E.paquetes ? "—" : E.grandes
+      ? "Sí (" + num(100 * E.grandes / E.paquetes) + " % de los que llegaron): el enlace acepta paquetes grandes"
+      : "No: ninguno hasta ahora. Si además se pierden paquetes, el enlace quedó en 185 y los grandes no pasan";
+    $("dSilencio").textContent = E.paquetes > 1 ? num(E.silencioMax) + " ms" : "—";
+    $("dRitmo").textContent = E.rafagas.length > 20 ? "llegan cada " + num(mediana(E.rafagas)) + " ms" : "—";
+    $("dCortes").textContent = E.t0 === null ? "—" : String(E.cortes);
+    $("dPlaca").textContent = E.placa ? E.placa.cola + " % · " + ((E.placa.descartados - E.placa0) & 65535) + " desde que empezó la prueba" : "—";
+    $("dInfo").textContent = E.info || "—";
+
+    // veredicto
+    if (E.t0 === null) { /* todavía nada */ }
+    else if (E.fin) { /* ya quedó escrito */ }
+    else if (mejor >= META_S) {
+      var limpio = E.cortes === 0 && pct !== null && pct >= 99.9;
+      E.fin = limpio ? "PASA" : "NO PASA";
+      if (limpio) veredicto("bien", "Pasa", "10 minutos seguidos, sin cortes, con " + num(pct, 2) + " % de la señal y " + num(E.perdidos) + " paquetes perdidos.");
+      else veredicto("mal", "No pasa", motivo(pct));
+    } else if (!conectado) veredicto("ojo", "Sin conexión", E.cortes ? "Se cortó " + E.cortes + (E.cortes === 1 ? " vez" : " veces") + ". Intentando volver." : "Tocá «Conectar con la placa».");
+    else if (mudo) veredicto("mal", "Conectado, pero no llega nada", "Hace " + num((ahora() - E.tUltimo) / 1000) + " s que no llega un paquete.");
+    else if (pct !== null && pct < 99.9 && E.paquetes > 300) veredicto("mal", "Se está perdiendo señal", motivo(pct) + " Faltan " + reloj(META_S - mejor) + " para los 10 minutos.");
+    else veredicto("", "Midiendo…", "Va bien. Faltan " + reloj(META_S - mejor) + " para los 10 minutos.");
+
+    dibujar(); informe(mejor, pct);
+  }
+
+  function motivo(pct) {
+    var m = [];
+    if (E.cortes) m.push("se cortó " + E.cortes + (E.cortes === 1 ? " vez" : " veces"));
+    if (pct !== null && pct < 99.9) m.push("llegó " + num(pct, 1) + " % de la señal");
+    var por = "";
+    if (E.perdidos && !E.grandes) por = " No llegó ningún paquete de más de 182 bytes: es el tamaño (etapa 2).";
+    else if (E.placa && ((E.placa.descartados - E.placa0) & 65535) > 0) por = " La placa descartó paquetes por viejos: es el ritmo del enlace (etapa 2).";
+    return (m.length ? m.join(" y ") + "." : "No se cumplió.") + por;
+  }
+
+  function dibujar() {
+    var c = $("grafico"), x = c.getContext("2d"), W = c.width, H = c.height, d = E.porSeg;
+    x.clearRect(0, 0, W, H);
+    if (!d.length) return;
+    var max = 10; for (var i = 0; i < d.length; i++) if (d[i].n > max) max = d[i].n;
+    var total = Math.max(META_S, d.length), paso = W / total;
+    for (i = 0; i < d.length; i++) {
+      var h = Math.max(1, (H - 16) * d[i].n / max);
+      x.fillStyle = d[i].perd || !d[i].n ? "#ef6f7c" : "#7f6bf0";
+      x.fillRect(i * paso, H - h, Math.max(1, paso - 0.5), h);
+    }
+    x.fillStyle = "#9d9ab3"; x.font = "22px -apple-system, sans-serif"; x.fillText(max + " por segundo", 10, 24);
+  }
+
+  function informe(mejor, pct) {
+    if (E.t0 === null) return;
+    var total = (ahora() - E.t0) / 1000;
+    $("informe").textContent = [
+      "Prueba de conexión · " + new Date().toLocaleString("es-AR"),
+      "Resultado: " + (E.fin || "en curso"),
+      "Tramo más largo sin cortes: " + reloj(mejor) + " (prueba total " + reloj(total) + ")",
+      "Cortes: " + E.cortes,
+      "Paquetes: " + E.paquetes + " recibidos, " + E.perdidos + " perdidos, " + E.retx + " repetidos, " + E.errores + " ilegibles",
+      "Promedio: " + num(E.paquetes / Math.max(1, total), 1) + " paquetes/s, " + num(E.bytes / Math.max(1, total)) + " bytes/s",
+      "Señal: " + (pct === null ? "—" : num(pct, 2) + " %") + " (" + E.muestras + " muestras)",
+      "Tamaño: mediano " + mediana(E.tamanos) + " B, mayor " + E.tamMax + " B, de más de 182 B: " + E.grandes,
+      "Silencio más largo: " + num(E.silencioMax) + " ms · llegan cada " + (E.rafagas.length > 20 ? num(mediana(E.rafagas)) + " ms" : "—"),
+      "Placa: " + (E.placa ? "cola " + E.placa.cola + " %, descartados " + ((E.placa.descartados - E.placa0) & 65535) + ", repetidos " + E.placa.retx : "sin datos") + " · " + (E.info || "sin info"),
+      "Navegador: " + navigator.userAgent
+    ].join("\n");
+  }
+
+  $("btnConectar").addEventListener("click", function () { pedir(false); });
+  $("btnTodos").addEventListener("click", function () { pedir(true); });
+  $("btnCortar").addEventListener("click", cortar);
+  $("btnCero").addEventListener("click", function () {
+    var c = conectado; nuevo(); if (c) E.tConexion = ahora();
+    veredicto("", c ? "Midiendo…" : "Todavía no empezó", c ? "Empezó de cero." : "Tocá «Conectar con la placa».");
+    $("informe").textContent = "Todavía no hay datos.";
+  });
+  setInterval(cadaSegundo, 1000);
+  if (!navigator.bluetooth) veredicto("ojo", "Este navegador no tiene Bluetooth", "En el iPad abrí esta página con Bluefy. En una computadora, con Chrome o Edge.");
+})();
+</script>
+</body>
+</html>
